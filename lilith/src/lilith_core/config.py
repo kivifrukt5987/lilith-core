@@ -100,6 +100,12 @@ class ServerSettings(_Section):
     ws_max_message_size: int = Field(default=65536, ge=1024)
     ws_heartbeat_sec: float = Field(default=15.0, gt=0)
     ws_reconnect_timeout_sec: float = Field(default=30.0, gt=0)
+    #: Keepalive WebSocket (0.7.3, ADR-033): uvicorn рвёт сессию, если клиент не
+    #: ответил на ping за ``ws_ping_timeout``. При длинной генерации (>20 с) сервер
+    #: сам занят и не успевает — сессия падала. Интервал прежний (20 с), таймаут
+    #: поднят до 120 с: мёртвых клиентов по-прежнему отсекаем, живую генерацию — нет.
+    ws_ping_interval: float = Field(default=20.0, gt=0)
+    ws_ping_timeout: float = Field(default=120.0, gt=0)
 
 
 class LoggingSettings(_Section):

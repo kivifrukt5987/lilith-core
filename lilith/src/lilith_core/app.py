@@ -741,43 +741,64 @@ async def stream_voice_to_session(
         utterance_id=utterance_id,
     )
     seq = 0
-    async for chunk_wav in voice_core.stream(text, voice_profile, persona=persona_id):
-        pcm, rate = read_wav(chunk_wav)
-        for producer_chunk in chunker.push(resample_pcm16(pcm, rate, producer.sample_rate)):
-            await producer.broadcast(
-                face_frames.audio_frame(
-                    producer_chunk, utterance_id=utterance_id, persona=persona_id
+    failure: str | None = None
+    try:
+        async for chunk_wav in voice_core.stream(text, voice_profile, persona=persona_id):
+            pcm, rate = read_wav(chunk_wav)
+            for producer_chunk in chunker.push(resample_pcm16(pcm, rate, producer.sample_rate)):
+                await producer.broadcast(
+                    face_frames.audio_frame(
+                        producer_chunk, utterance_id=utterance_id, persona=persona_id
+                    )
                 )
-            )
-        audio_frame = {
-            "kind": "audio",
-            "audio_b64": base64.b64encode(chunk_wav).decode("ascii"),
-            "seq": seq,
-            "sample_rate": rate,
-        }
-        await app.state.sessions.send(session, build_message(MsgType.FACE, data=dict(audio_frame)))
-        await bus.publish(audio_frame)
-        for index, frame in enumerate(extract_visemes(pcm, rate)):
-            viseme_frame = {
-                "kind": "viseme",
-                "viseme": frame.viseme,
-                "intensity": frame.intensity,
+            audio_frame = {
+                "kind": "audio",
+                "audio_b64": base64.b64encode(chunk_wav).decode("ascii"),
                 "seq": seq,
-                "offset_ms": index * 60,
+                "sample_rate": rate,
             }
-            await app.state.sessions.send(session, build_message(MsgType.FACE, data=dict(viseme_frame)))
-            await bus.publish(viseme_frame)
-        seq += 1
-    for producer_chunk in chunker.close():
-        await producer.broadcast(
-            face_frames.audio_frame(producer_chunk, utterance_id=utterance_id, persona=persona_id)
+            await app.state.sessions.send(session, build_message(MsgType.FACE, data=dict(audio_frame)))
+            await bus.publish(audio_frame)
+            for index, frame in enumerate(extract_visemes(pcm, rate)):
+                viseme_frame = {
+                    "kind": "viseme",
+                    "viseme": frame.viseme,
+                    "intensity": frame.intensity,
+                    "seq": seq,
+                    "offset_ms": index * 60,
+                }
+                await app.state.sessions.send(session, build_message(MsgType.FACE, data=dict(viseme_frame)))
+                await bus.publish(viseme_frame)
+            seq += 1
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — 0.7.3 (ADR-033): звук не важнее сессии
+        failure = "tts_down"
+        logger.error(
+            "Озвучка: TTS упал на реплике ({}: {}); текст уже доставлен, "
+            "деградация в text-only, сессия жива",
+            type(exc).__name__, exc,
         )
-    done_frame = {"kind": "done", "seq": seq}
-    await app.state.sessions.send(session, build_message(MsgType.FACE, data=dict(done_frame)))
-    await bus.publish(done_frame)
-    await producer.broadcast(
-        face_frames.done_frame(utterance_id, chunks=chunker._seq, persona=persona_id)  # noqa: SLF001
-    )
+    finally:
+        # Уже сгенерированный хвост не теряем даже при падении: отдаём его и
+        # закрываем реплику кадром done — панель/лицо перестают ждать продолжения.
+        for producer_chunk in chunker.close():
+            await producer.broadcast(
+                face_frames.audio_frame(producer_chunk, utterance_id=utterance_id, persona=persona_id)
+            )
+        done_frame = {"kind": "done", "seq": seq}
+        if failure:
+            done_frame["reason"] = failure
+        await app.state.sessions.send(session, build_message(MsgType.FACE, data=dict(done_frame)))
+        await bus.publish(done_frame)
+        await producer.broadcast(
+            face_frames.done_frame(
+                utterance_id,
+                chunks=chunker._seq,  # noqa: SLF001 — счётчик чанков живёт в чанкере
+                persona=persona_id,
+                reason=failure or "eof",
+            )
+        )
 
 
 def build_chat_partial(chunk: str, stream_id: str, profile: str | None) -> Message:

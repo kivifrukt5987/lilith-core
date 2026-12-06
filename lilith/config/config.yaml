@@ -22,6 +22,11 @@ server:
   ws_path: "/ws"
   ws_max_message_size: 65536
   ws_heartbeat_sec: 15.0
+  # KEEPALIVE (0.7.3, ADR-033): uvicorn рвёт WS, если клиент не ответил на ping
+  # за ws_ping_timeout. Длинная генерация (>20 с) занимала сервер, и сессия падала.
+  # Интервал прежний, таймаут 120 с: мёртвых отсекаем, живую генерацию — нет.
+  ws_ping_interval: 20.0
+  ws_ping_timeout: 120.0
   ws_reconnect_timeout_sec: 30.0
 
 logging:

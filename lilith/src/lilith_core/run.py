@@ -52,6 +52,27 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def uvicorn_kwargs(settings: Settings, *, host: str, port: int, reload: bool = False) -> dict:
+    """Параметры запуска uvicorn — из конфига, а не из дефолтов библиотеки.
+
+    0.7.3 (ADR-033): keepalive WebSocket вынесен в ``server.ws_ping_interval`` /
+    ``server.ws_ping_timeout``. Дефолт uvicorn (20/20) рвал сессию на длинной
+    генерации; здесь интервал прежний, таймаут — 120 с из конфига.
+    Отдельная функция — чтобы гвард проверял фактические kwargs, а не исходник.
+    """
+    return {
+        "host": host,
+        "port": port,
+        "reload": reload,
+        "log_config": None,          # логируем через loguru, а не через конфиг uvicorn
+        "access_log": False,
+        "lifespan": "on",
+        "ws_max_size": settings.server.ws_max_message_size,
+        "ws_ping_interval": settings.server.ws_ping_interval,
+        "ws_ping_timeout": settings.server.ws_ping_timeout,
+    }
+
+
 def packs_main(argv: list[str]) -> int:
     """CLI паков: lilith-core packs list|install|remove."""
     import asyncio
@@ -156,13 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         uvicorn.run(
             "lilith_core.app:app",
-            host=host,
-            port=port,
-            reload=args.reload,
-            log_config=None,          # логируем через loguru, а не через конфиг uvicorn
-            access_log=False,
-            lifespan="on",
-            ws_max_size=settings.server.ws_max_message_size,
+            **uvicorn_kwargs(settings, host=host, port=port, reload=args.reload),
         )
     except KeyboardInterrupt:  # pragma: no cover
         logger.info("Остановлено пользователем (Ctrl+C)")

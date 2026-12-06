@@ -399,10 +399,18 @@ class TestFaceAccessLog:
             client.get("/api/face/personas")
         assert access_lines(log_lines) == []
 
-    def test_run_py_keeps_uvicorn_access_log_off(self) -> None:
-        """Гвард на решение: общий access-log uvicorn не включаем (поллинг панели)."""
-        text = (PROJECT_ROOT / "src" / "lilith_core" / "run.py").read_text(encoding="utf-8")
-        assert "access_log=False" in text
+    def test_run_py_keeps_uvicorn_access_log_off(self, settings) -> None:
+        """Гвард на решение: общий access-log uvicorn не включаем (поллинг панели).
+
+        0.7.3: аргументы запуска переехали в ``uvicorn_kwargs()``; гвард проверяет
+        фактический kwargs, а не подстроку в исходнике (урок «гвард на подстроку
+        ничего не стоит»). Контрольный выстрел: access_log=True → красный.
+        """
+        from lilith_core.run import uvicorn_kwargs
+
+        kwargs = uvicorn_kwargs(settings, host="127.0.0.1", port=8765)
+        assert kwargs["access_log"] is False
+        assert kwargs["log_config"] is None
 
 
 # --------------------------------------------------------------------------- #
